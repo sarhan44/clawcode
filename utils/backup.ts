@@ -16,7 +16,8 @@ export async function ensureBackupDir(rootDir: string): Promise<string> {
 }
 
 export function backupPath(backupDir: string, relativePath: string): string {
-  const sanitized = relativePath.replace(/\//g, "_");
+  // Escape "%" as well as "/" so two different paths can never share a name.
+  const sanitized = relativePath.replace(/%/g, "%25").replace(/\//g, "%2F");
   const timestamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
   return join(backupDir, `${sanitized}.${timestamp}.backup`);
 }
