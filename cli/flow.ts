@@ -95,7 +95,7 @@ export async function executeTask(options: ExecuteTaskOptions): Promise<SummaryO
     showDiffs(diffs);
   }
 
-  let filesModified: string[] = [];
+  const filesModified: string[] = [];
   const shouldApply = emitter ? yes : yes || (await prompts({
     type: "confirm",
     name: "value",
@@ -106,9 +106,11 @@ export async function executeTask(options: ExecuteTaskOptions): Promise<SummaryO
   if (diffs.length > 0 && !dryRun && shouldApply) {
     if (!emitter) sectionApplyingPatches();
     await applyPatches(rootDir, plan, contentMap, {
-      onWriteFile: emitter ? (path) => emitter.emit("write_file", { path }) : undefined,
+      onWriteFile: (path) => {
+        filesModified.push(path);
+        emitter?.emit("write_file", { path });
+      },
     });
-    filesModified = [...new Set(plan.patches.map((p) => p.file))];
     if (!emitter) sectionSuccess();
   }
 
