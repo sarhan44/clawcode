@@ -167,13 +167,9 @@ User: clawcode [task?] [options]
 
 **Multiple patches (`applyPatches(fileContents: Map, patches: PatchOp[])`):**
 
-1. Initialize `updated = new Map(fileContents)` and `results = new Map()`.
-2. For each patch `p` in order:
-   - `content = updated.get(p.file)`. If undefined → result `{ applied: false, error: "File not in context" }`.
-   - Call `applyPatch(content, p.find, p.replace)`.
-   - Store result keyed by `p.file`.
-   - If `result.applied` and `result.newContent` is set, set `updated.set(p.file, result.newContent)` so the next patch for the same file sees the updated content.
-3. Return `results` (and conceptually the final `updated` is the patched content map).
+1. Keep one result per file. Start each edit from the last successful replacement for that file, or the original content for its first edit.
+2. On success, save `newContent`. On failure, set `applied` to false, record the error and add the patch's position in the plan to `failedPatchIndices`. A later success keeps that warning.
+3. Return the results. A file with a failed edit can still have `newContent` from its successful edits.
 
 **Important:** Patches are applied in array order; overlapping or out-of-order edits can cause “find not found” if the LLM’s `find` string no longer exists after a previous patch.
 
@@ -192,7 +188,7 @@ User: clawcode [task?] [options]
 
 **Diffs (`buildDiffs`):**
 
-1. For each patch in `plan.patches`, if `patchResults.get(p.file).applied` is true, append `makeReplaceDiff(p.file, p.find, p.replace)`.
+1. In plan order, skip the failed patch indices for each file and append `makeReplaceDiff(p.file, p.find, p.replace)` for each successful edit.
 2. `makeReplaceDiff`: output `--- <file>`, `+++ <file>`, then each line of `find` prefixed with `-`, each line of `replace` prefixed with `+`. This is a simple find/replace diff, not a full line-diff (that exists as `makeUnifiedDiff` for old/new full content).
 
 ### 4.6 Applying plan to disk
@@ -202,8 +198,8 @@ User: clawcode [task?] [options]
 **Algorithm (`applyPlanToDisk`):**
 
 1. **Backup:** `pathsToBackup = unique(plan.patches[].file)`. For each path that exists on disk, copy to `.coding-agent-backups/<sanitized_path>.<timestamp>.backup`. New files are not backed up.
-2. **Final content:** `finalContent = collectPatchedContent(initialContent, plan.patches)` (same in-memory apply as in 4.4).
-3. **Write:** For each `(relPath, content)` in `finalContent`, if `content !== initialContent.get(relPath)`: emit `onWriteFile(relPath)`, `mkdir(dirname(full), { recursive: true })`, `writeFile(full, content)`.
+2. **Final content:** Compute the same per-file results as the preview (section 4.4).
+3. **Write:** For each file with `newContent` different from its original content, emit `onWriteFile(relPath)`, create any missing directories and write the new content.
 
 ### 4.7 LLM plan parsing
 
@@ -264,7 +260,7 @@ User: clawcode [task?] [options]
 - **Memory:** Global: `{ projectSummaries: { [projectRoot]: { framework, testCommand, architecture } } }`. Session: `{ lastTasks, recentFiles, agentNotes }` (arrays, capped).
 - **AgentPlan** (`llm/types.ts`): analysis (string), files_to_edit ({ path, reason }[]), patches ({ file, operation: "replace", find, replace }[]), commands (string[]), agent_notes? (string[]).
 - **Events:** planning, read_file, write_file, run_tests, error, success, diffs (`agent/events.ts`).
-- **PatchOp / PatchResult** (`utils/patch.ts`): file, applied, error?, newContent?.
+- **PatchOp / PatchResult** (`utils/patch.ts`): file, applied, error?, newContent?, failedPatchIndices?.
 - **ScannedFile** (`utils/scanner.ts`): path, relativePath, content, size.
 - **Recent projects:** `~/.clawcode/recent-projects.json`: `{ recent: { path, lastUsed }[] }`, max 5.
 

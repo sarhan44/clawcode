@@ -7,7 +7,6 @@ import { join, dirname } from "node:path";
 import type { AgentPlan } from "../llm/types.js";
 import {
   backupFiles,
-  applyPatch,
   applyPatches,
   makeReplaceDiff,
   type PatchOp,
@@ -26,20 +25,6 @@ function getFileContentsMap(files: ScannedFile[]): Map<string, string> {
   const m = new Map<string, string>();
   for (const f of files) m.set(f.relativePath, f.content);
   return m;
-}
-
-function collectPatchedContent(
-  initial: Map<string, string>,
-  patches: PatchOp[]
-): Map<string, string> {
-  const current = new Map(initial);
-  for (const p of patches) {
-    const content = current.get(p.file);
-    if (content === undefined) continue;
-    const result = applyPatch(content, p.find, p.replace);
-    if (result.applied && result.newContent !== undefined) current.set(p.file, result.newContent);
-  }
-  return current;
 }
 
 export interface BuildContentMapOptions {
@@ -75,13 +60,12 @@ export function computePatchResults(
 export function buildDiffs(
   plan: AgentPlan,
   initialContent: Map<string, string>,
-  patchResults: Map<string, PatchResult>
+  patchResults = computePatchResults(initialContent, plan.patches)
 ): string[] {
-  const finalContent = collectPatchedContent(initialContent, plan.patches);
   const lines: string[] = [];
-  for (const p of plan.patches) {
+  for (const [index, p] of plan.patches.entries()) {
     const result = patchResults.get(p.file);
-    if (result?.applied) {
+    if (result?.applied || (result?.failedPatchIndices && !result.failedPatchIndices.has(index))) {
       lines.push(makeReplaceDiff(p.file, p.find, p.replace));
     }
   }
@@ -101,9 +85,9 @@ export async function applyPlanToDisk(
   const pathsToBackup = [...new Set(plan.patches.map((p) => p.file))];
   await backupFiles(rootDir, pathsToBackup);
 
-  const finalContent = collectPatchedContent(initialContent, plan.patches);
-  for (const [relPath, content] of finalContent) {
-    if (initialContent.get(relPath) === content) continue;
+  const results = computePatchResults(initialContent, plan.patches);
+  for (const [relPath, { newContent: content }] of results) {
+    if (content === undefined || initialContent.get(relPath) === content) continue;
     diskOptions?.onWriteFile?.(relPath);
     const full = join(rootDir, relPath);
     await mkdir(dirname(full), { recursive: true });
